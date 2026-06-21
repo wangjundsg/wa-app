@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/mail"
 	"strings"
 	"time"
@@ -32,7 +33,7 @@ func (s *Server) GetTwoFactorAuthStatus(ctx context.Context, req *waappv1.GetTwo
 		return &waappv1.GetTwoFactorAuthStatusResponse{Error: ToProtoError(err)}, nil
 	}
 	if appErr != nil {
-		return &waappv1.GetTwoFactorAuthStatusResponse{Error: appErr}, nil
+		return &waappv1.GetTwoFactorAuthStatusResponse{Status: status, Error: appErr}, nil
 	}
 	return &waappv1.GetTwoFactorAuthStatusResponse{Status: status}, nil
 }
@@ -271,6 +272,10 @@ func (s *Server) refreshTwoFactorAuthStatus(ctx context.Context, requestContext 
 		Kind:                 waappv1.AccountSettingsOperationKind_ACCOUNT_SETTINGS_OPERATION_KIND_TWO_FACTOR_AUTH_STATUS_GET,
 	})
 	if result.Err != nil {
+		status, cacheErr := s.cachedTwoFactorAuthStatus(operationCtx, selector)
+		if cacheErr == nil && status != nil {
+			return status, ToProtoError(result.Err), nil
+		}
 		return nil, ToProtoError(result.Err), nil
 	}
 	status := cloneTwoFactorAuthStatus(result.TwoFactorStatus)
@@ -411,10 +416,69 @@ func accountSettingsOperationContext(ctx context.Context) (context.Context, cont
 func (s *Server) accountSettingsRunner(ctx context.Context, requestContext *waappv1.RequestContext, loginState *waappv1.LoginState, kind waappv1.AccountSettingsOperationKind) (ProtocolEngine, func(), error) {
 	if s.longConnections != nil {
 		if runner := s.longConnections.Runner(loginState); runner != nil {
-			return runner, func() {}, nil
+			return accountSettingsFallbackRunner{primary: runner, fallback: s.runner}, func() {}, nil
 		}
 	}
 	return s.runner, func() {}, nil
+}
+
+type accountSettingsFallbackRunner struct {
+	primary  ProtocolEngine
+	fallback ProtocolEngine
+}
+
+func (r accountSettingsFallbackRunner) ApplyAccountSettings(ctx context.Context, input EngineAccountSettingsInput) EngineAccountSettingsResult {
+	if r.primary == nil {
+		if r.fallback == nil {
+			return EngineAccountSettingsResult{Status: waappv1.AccountSettingsOperationStatus_ACCOUNT_SETTINGS_OPERATION_STATUS_REJECTED, Err: NewError(waappv1.WaErrorCode_WA_ERROR_CODE_INTERNAL, "native account settings runner is not configured", false)}
+		}
+		return r.fallback.ApplyAccountSettings(ctx, input)
+	}
+	result := r.primary.ApplyAccountSettings(ctx, input)
+	if !accountSettingsShouldFallback(result.Err) || r.fallback == nil {
+		return result
+	}
+	return r.fallback.ApplyAccountSettings(ctx, input)
+}
+
+func (r accountSettingsFallbackRunner) PrepareClientProfile(ctx context.Context, input EngineProfileInput) error {
+	return r.delegate().PrepareClientProfile(ctx, input)
+}
+func (r accountSettingsFallbackRunner) ProbeAccount(ctx context.Context, input EngineRegistrationInput) EngineProbeResult {
+	return r.delegate().ProbeAccount(ctx, input)
+}
+func (r accountSettingsFallbackRunner) RequestVerificationCode(ctx context.Context, input EngineRegistrationInput) EngineCodeResult {
+	return r.delegate().RequestVerificationCode(ctx, input)
+}
+func (r accountSettingsFallbackRunner) SubmitVerificationCode(ctx context.Context, input EngineSubmitInput) EngineRegisterResult {
+	return r.delegate().SubmitVerificationCode(ctx, input)
+}
+func (r accountSettingsFallbackRunner) CheckLoginState(ctx context.Context, input EngineLoginCheckInput) EngineLoginCheckResult {
+	return r.delegate().CheckLoginState(ctx, input)
+}
+func (r accountSettingsFallbackRunner) ReceiveMessageBatch(ctx context.Context, input EngineMessageInput) EngineMessageBatchResult {
+	return r.delegate().ReceiveMessageBatch(ctx, input)
+}
+func (r accountSettingsFallbackRunner) DecryptMessage(ctx context.Context, input EngineDecryptInput) EngineDecryptResult {
+	return r.delegate().DecryptMessage(ctx, input)
+}
+
+func (r accountSettingsFallbackRunner) delegate() ProtocolEngine {
+	if r.primary != nil {
+		return r.primary
+	}
+	return r.fallback
+}
+
+func accountSettingsShouldFallback(err error) bool {
+	if err == nil {
+		return false
+	}
+	var appErr *AppError
+	if errors.As(err, &appErr) {
+		return appErr.Retryable
+	}
+	return isRetryableInternalError(err)
 }
 
 func (s *Server) accountSettingsLoginState(ctx context.Context, selector *waappv1.AccountLoginSelector) (*waappv1.LoginState, error) {

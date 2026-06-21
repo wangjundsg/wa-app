@@ -3,7 +3,7 @@ import type { GetTwoFactorAuthStatusResponse, TwoFactorAuthStatus } from '../pro
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline';
 
-export type TwoFactorStatusView = { isFetching: boolean; isError: boolean; data?: { status?: TwoFactorAuthStatus } };
+export type TwoFactorStatusView = { isFetching: boolean; isError: boolean; data?: { status?: TwoFactorAuthStatus; error?: { message?: string } } };
 
 export function initialTwoFactorStatus(status?: TwoFactorAuthStatus): GetTwoFactorAuthStatusResponse {
   return status ? { status, error: undefined } : { status: undefined, error: undefined };
@@ -24,6 +24,7 @@ export function twoFactorStatusLabel(query: TwoFactorStatusView) {
   if (query.isFetching) return '同步中';
   if (query.isError) return '同步失败';
   if (!query.data?.status) return '未同步';
+  if (query.data.error?.message) return '远程同步失败';
   return query.data.status.configured ? '已配置' : '未配置';
 }
 
@@ -31,18 +32,19 @@ export function emailStatusLabel(query: TwoFactorStatusView) {
   if (query.isFetching) return '同步中';
   if (query.isError) return '同步失败';
   if (!query.data?.status) return '未同步';
+  if (query.data.error?.message) return '远程同步失败';
   if (query.data.status.email_verified) return '已验证';
   if (query.data.status.email_address) return '待验证';
   return query.data.status.email_configured ? '已配置' : '未配置';
 }
 
 export function twoFactorBadgeVariant(query: TwoFactorStatusView): BadgeVariant {
-  if (query.isError) return 'destructive';
+  if (query.isError || query.data?.error?.message) return 'destructive';
   return query.data?.status?.configured ? 'default' : 'outline';
 }
 
 export function emailBadgeVariant(query: TwoFactorStatusView): BadgeVariant {
-  if (query.isError) return 'destructive';
+  if (query.isError || query.data?.error?.message) return 'destructive';
   if (query.data?.status?.email_verified) return 'default';
   return query.data?.status?.email_address || query.data?.status?.email_configured ? 'secondary' : 'outline';
 }

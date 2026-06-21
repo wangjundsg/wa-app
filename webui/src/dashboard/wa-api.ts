@@ -114,7 +114,9 @@ export async function getWaTwoFactorAuthStatus(account: WAAccount, input: { remo
   if (!accountID) throw new Error('wa_account_id is required');
   const params = new URLSearchParams({ wa_account_id: accountID });
   if (input.remoteRefresh) params.set('remote_refresh', 'true');
-  return requireAccountSettingsResponse(await api<GetTwoFactorAuthStatusResponse>(`/api/wa/account-settings/2fa/status?${params}`));
+  const resp = await api<GetTwoFactorAuthStatusResponse>(`/api/wa/account-settings/2fa/status?${params}`);
+  if (!resp.status) requireAccountSettingsResponse(resp);
+  return resp;
 }
 
 export function submitWaRegistrationOTP(account: WAAccount | string, otp: string) {
