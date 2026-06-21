@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 
 	waappv1 "github.com/byte-v-forge/wa-app/gen/go/byte/v/forge/waapp/v1"
@@ -41,9 +42,36 @@ func (e *NativeEngine) applyAccountSettingsWithSender(ctx context.Context, input
 		_ = e.saveState(ctx, input.ClientProfileID, state)
 	}
 	if err != nil {
+		logAccountSettingsFailure(input, err)
 		return EngineAccountSettingsResult{Status: waappv1.AccountSettingsOperationStatus_ACCOUNT_SETTINGS_OPERATION_STATUS_REJECTED, Err: accountSettingsRequestError(err)}
 	}
 	return accountSettingsResultFromIQ(input, response)
+}
+
+func logAccountSettingsFailure(input EngineAccountSettingsInput, err error) {
+	log.Printf(
+		"WA account settings iq failed kind=%s wa_account_id=%s client_profile_id=%s registered_identity_id=%s retryable=%t reason=%s",
+		input.Kind.String(),
+		safeProxyLogToken(input.WAAccountID, "unknown"),
+		safeProxyLogToken(input.ClientProfileID, "unknown"),
+		safeProxyLogToken(input.RegisteredIdentityID, "unknown"),
+		accountSettingsErrorRetryable(err),
+		safeProxyLogToken(accountSettingsFailureReason(err), "account_settings_failed"),
+	)
+}
+
+func accountSettingsFailureReason(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	text := err.Error()
+	if reason := chatdFailureReason(text); reason != "" && reason != "unexpected_failure" {
+		return reason
+	}
+	if accountSettingsTimeoutError(err) {
+		return "timeout"
+	}
+	return safeInternalErrorMessage(err)
 }
 
 func (e *NativeEngine) applyAccountProfileName(ctx context.Context, input EngineAccountSettingsInput, state nativeState, sender accountSettingsIQSender) EngineAccountSettingsResult {
@@ -299,7 +327,11 @@ func accountSettingsRequestError(err error) error {
 	if accountSettingsTimeoutError(err) {
 		return NewError(waappv1.WaErrorCode_WA_ERROR_CODE_REJECTED, accountSettingsRequestTimeoutMessage, true)
 	}
-	return NewError(waappv1.WaErrorCode_WA_ERROR_CODE_REJECTED, "native account settings request failed", accountSettingsRetryableError(err))
+	message := "native account settings request failed"
+	if reason := accountSettingsFailureReason(err); reason != "" && reason != "account_settings_failed" {
+		message += ": " + reason
+	}
+	return NewError(waappv1.WaErrorCode_WA_ERROR_CODE_REJECTED, message, accountSettingsErrorRetryable(err))
 }
 
 func accountSettingsTimeoutError(err error) bool {
@@ -324,4 +356,8 @@ func accountSettingsRetryableError(err error) bool {
 		}
 	}
 	return false
+}
+
+func accountSettingsErrorRetryable(err error) bool {
+	return accountSettingsTimeoutError(err) || accountSettingsRetryableError(err)
 }

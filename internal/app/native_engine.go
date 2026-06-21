@@ -469,6 +469,8 @@ func chatdFailurePhase(text string) string {
 
 func chatdFailureReason(text string) string {
 	switch {
+	case strings.Contains(text, "stream:error") && strings.Contains(text, "conflict"):
+		return "stream conflict"
 	case strings.Contains(text, "connection reset by peer"):
 		return "connection reset by peer"
 	case strings.Contains(text, "eof"):

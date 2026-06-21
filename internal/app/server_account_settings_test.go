@@ -87,6 +87,28 @@ func TestApplyAccountSettingsRetriesWithBaseRunnerAfterRetryableLongConnectionFa
 	}
 }
 
+func TestAccountSettingsRequestErrorIncludesStreamConflictReason(t *testing.T) {
+	err := accountSettingsRequestError(errors.New("chatd iq read failed: server sent stream:error children=conflict"))
+	appErr := ToProtoError(err)
+	if appErr.GetMessage() != "native account settings request failed: stream conflict" {
+		t.Fatalf("expected stream conflict reason, got %#v", appErr)
+	}
+	if appErr.GetRetryable() {
+		t.Fatalf("stream conflict should not be marked retryable")
+	}
+}
+
+func TestAccountSettingsRequestErrorTreatsTimedOutAsRetryable(t *testing.T) {
+	err := accountSettingsRequestError(errors.New("chatd iq read timed out"))
+	appErr := ToProtoError(err)
+	if appErr.GetMessage() != accountSettingsRequestTimeoutMessage {
+		t.Fatalf("expected timeout message, got %#v", appErr)
+	}
+	if !appErr.GetRetryable() {
+		t.Fatalf("timed out account settings error should be retryable")
+	}
+}
+
 type accountSettingsEngineFunc func(context.Context, EngineAccountSettingsInput) EngineAccountSettingsResult
 
 func (f accountSettingsEngineFunc) ApplyAccountSettings(ctx context.Context, input EngineAccountSettingsInput) EngineAccountSettingsResult {
