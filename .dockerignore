@@ -1,0 +1,9 @@
+.git
+data/
+gen/
+node_modules/
+webui/node_modules/
+webui/dist/
+webui/src/proto/
+*.log
+*.tmp
